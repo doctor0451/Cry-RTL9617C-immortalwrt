@@ -218,4 +218,16 @@ for pkg in \
 done
 echo "rtl9617c-packages 硬件生态包配置完成。"
 
+# ============================================================
+# 8. 启用 autocore 与 cpufreq（默认可选）
+#    rtl9617c.config 中原本是 is not set，这里显式打开
+# ============================================================
+echo "启用 autocore 与 cpufreq..."
+set_config CONFIG_PACKAGE_autocore y
+set_config CONFIG_PACKAGE_cpufreq y
+# 如果 feeds 里有 luci-app-autocore / luci-app-cpufreq 也一并选中
+set_config CONFIG_PACKAGE_luci-app-autocore y
+set_config CONFIG_PACKAGE_luci-app-cpufreq y
+echo "autocore 与 cpufreq 配置完成。"
+
 echo "diy-part2.sh done."
