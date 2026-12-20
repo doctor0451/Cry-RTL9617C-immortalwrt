@@ -193,4 +193,29 @@ EOF
 chmod +x files/etc/uci-defaults/99-default-zh-cn-tz
 echo "默认中文与时区配置写入完成。"
 
+# ============================================================
+# 7. 选中 rtl9617c-packages 硬件生态包
+#    feed 已由主仓库 feeds.conf.default 内置，
+#    feeds update/install 后位于 feeds/rtl9617c/
+#    注意：qos v1 与 v2 互斥，只选 qos-v2
+# ============================================================
+echo "选中 rtl9617c-packages 硬件生态包..."
+for pkg in \
+    rtl9617c-pon-control \
+    luci-app-rtl9617c-pon \
+    rtl9617c-pe-offload \
+    luci-app-rtl9617c-pe \
+    rtl9617c-wfo \
+    luci-app-rtl9617c-qos-v2 \
+    openwrt-fttr \
+    luci-app-fttr \
+    luci-app-rtl9617c-iptv-v2 \
+    luci-app-rtl9617c-multiwan \
+    rtl9617c-fxs \
+    luci-app-rtl9617c-fxs \
+; do
+    set_config "CONFIG_PACKAGE_${pkg}" y
+done
+echo "rtl9617c-packages 硬件生态包配置完成。"
+
 echo "diy-part2.sh done."
