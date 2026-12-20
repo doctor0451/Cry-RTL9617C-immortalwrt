@@ -129,7 +129,7 @@ jobs:
         ./scripts/feeds update -a
         ./scripts/feeds install -a
         # 👈 始终执行：LuCI 首页展示 SoC 温度与 TRNG 熵源
-        [ -x ./feeds/rtl9617c/apply-luci-patches.sh ] && ./feeds/rtl9617c/apply-luci-patches.sh
+        #[ -x ./feeds/rtl9617c/apply-luci-patches.sh ] && ./feeds/rtl9617c/apply-luci-patches.sh
 
     # 👈 upterm SSH 调试：直接输出 ssh 连接串
     #    执行时机：feeds 更新之后、diy-part2.sh 之前
