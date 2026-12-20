@@ -43,7 +43,6 @@ set_config() {
 # ============================================================
 echo "开启 LuCI 简体中文语言支持..."
 set_config CONFIG_LUCI_LANG_zh_Hans y
-set_config CONFIG_LUCI_LANG_zh_cn y
 
 # ============================================================
 # 1. plugin.txt 解析（# 开头 = 跳过）
@@ -187,10 +186,8 @@ uci set system.@system[0].zonename='Asia/Shanghai'
 uci set system.@system[0].timezone='CST-8'
 # 默认 LuCI 语言为中文
 uci set luci.main.lang='zh_cn'
-uci set uhttpd.main.lang='zh_cn'
 uci commit system
 uci commit luci
-uci commit uhttpd
 exit 0
 EOF
 chmod +x files/etc/uci-defaults/99-default-zh-cn-tz
