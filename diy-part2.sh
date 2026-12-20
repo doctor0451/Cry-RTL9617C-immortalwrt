@@ -201,4 +201,29 @@ echo "默认中文与时区配置写入完成。"
 #       方向 A 改为 workflow 中升级 Clang 18，PE 固件保持 mips1。
 # ============================================================
 
+# ============================================================
+# 7. 选中 rtl9617c-packages 硬件生态包
+#    该 feed 已由主仓库 feeds.conf.default 默认内置，
+#    feeds update/install 后包位于 package/feeds/rtl9617c/
+# ============================================================
+echo "选中 rtl9617c-packages 硬件生态包..."
+for pkg in \
+    rtl9617c-pon-control \
+    luci-app-rtl9617c-pon \
+    rtl9617c-pe-offload \
+    luci-app-rtl9617c-pe \
+    rtl9617c-wfo \
+    luci-app-rtl9617c-qos-v2 \
+    luci-app-rtl9617c-qos \
+    openwrt-fttr \
+    luci-app-fttr \
+    luci-app-rtl9617c-iptv-v2 \
+    luci-app-rtl9617c-multiwan \
+    rtl9617c-fxs \
+    luci-app-rtl9617c-fxs \
+; do
+    set_config "CONFIG_PACKAGE_${pkg}" y
+done
+echo "rtl9617c-packages 硬件生态包配置完成。"
+
 echo "diy-part2.sh done."
