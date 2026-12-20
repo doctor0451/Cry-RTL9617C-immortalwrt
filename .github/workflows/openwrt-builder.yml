@@ -1,1 +1,309 @@
+#
+# https://github.com/P3TERX/Actions-OpenWrt
+#
+# File: .github/workflows/openwrt-builder.yml
+# Description: Build ImmortalWrt for RTL9617C using GitHub Actions
+#
+# 基于 P3TERX/Actions-OpenWrt 模板修改
+# 目标仓库：crysister/rtl9617c-immortalwrt (Linux 6.18)
+#
+# 本文件为免费软件，采用 MIT 许可证。
+# 详见 /LICENSE。
+#
 
+name: RTL9617C ImmortalWrt Builder
+
+on:
+  repository_dispatch:
+  workflow_dispatch:
+    inputs:
+      enable_ssh_debug:              # 👈 SSH 调试（upterm），手动 menuconfig 生成 .config
+        description: '启用 SSH 调试（upterm，手动 menuconfig 生成 .config）'
+        required: false
+        default: false
+        type: boolean
+      enable_carbon_theme:           # 👈 默认开启
+        description: '编译 luci-theme-carbon 主题进固件'
+        required: false
+        default: true
+        type: boolean
+      enable_plugins:                # 👈 默认开启
+        description: '安装 plugin.txt 中的插件和主题'
+        required: false
+        default: true
+        type: boolean
+      enable_docker_kernel:          # 👈 默认开启
+        description: '启用 Docker 内核支持 (Cgroups/IPvlan等)'
+        required: false
+        default: true
+        type: boolean
+      enable_docker_apps:            # 👈 默认关闭
+        description: '启用 Docker 用户态软件 (dockerd等)'
+        required: false
+        default: false
+        type: boolean
+
+env:
+  REPO_URL: https://github.com/crysister/rtl9617c-immortalwrt.git
+  REPO_BRANCH: master
+  FEEDS_CONF: feeds.conf.default
+  DIY_P1_SH: diy-part1.sh
+  DIY_P2_SH: diy-part2.sh
+  CONFIG_FALLBACK: configs/rtl9617c.config   # 👈 兜底 config 路径（非 SSH 调试时使用）
+  UPLOAD_FIRMWARE: true
+  UPLOAD_RELEASE: true
+  TZ: Asia/Shanghai
+  # 👈 四个开关的环境变量映射，默认值用 || 回退
+  CARBON_THEME_ENABLED: ${{ github.event.inputs.enable_carbon_theme || 'true' }}
+  PLUGINS_ENABLED: ${{ github.event.inputs.enable_plugins || 'true' }}
+  DOCKER_KERNEL_ENABLED: ${{ github.event.inputs.enable_docker_kernel || 'true' }}
+  DOCKER_APPS_ENABLED: ${{ github.event.inputs.enable_docker_apps || 'false' }}
+  SSH_DEBUG_ENABLED: ${{ github.event.inputs.enable_ssh_debug || 'false' }}
+  KEEP_WORKFLOW_RUNS: 10         # 👈 保留 Actions 运行记录的数量
+  KEEP_RELEASES: 10              # 👈 保留 Releases 版本的数量
+  KEEP_DAYS: 20                  # 👈 保留天数的统一参数
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # 👈 全局注入 Token，确保 gh 命令能正常执行
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    # 👈 动态名称：按开关拼接后缀
+    name: RTL9617C${{ github.event.inputs.enable_carbon_theme == 'true' && '-Carbon' || '' }}${{ github.event.inputs.enable_plugins == 'true' && '-Plugins' || '' }}${{ (github.event.inputs.enable_docker_kernel == 'true' || github.event.inputs.enable_docker_apps == 'true') && '-Docker' || '' }}${{ github.event.inputs.enable_docker_kernel == 'true' && '_kernel' || '' }}${{ github.event.inputs.enable_docker_apps == 'true' && '_apps' || '' }}
+    permissions:
+      actions: write      # 👈 允许删除旧 workflow run 记录
+      contents: write     # 👈 允许创建 Release、上传固件
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@main
+      with:
+        fetch-depth: 0      # 拉取完整提交历史
+
+    - name: Initialization environment
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        sudo rm -rf /etc/apt/sources.list.d/* /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+        sudo docker image prune --all --force
+        sudo -E apt-get -qq update
+        sudo -E apt-get -qq install ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential bzip2 ccache cmake cpio curl device-tree-compiler fastjar flex gawk gettext gcc-multilib g++-multilib git gperf haveged help2man intltool libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses5-dev libncursesw5-dev libpython3-dev libreadline-dev libssl-dev libtool lrzsz mkisofs msmtp ninja-build p7zip p7zip-full patch pkgconf python2.7 python3 python3-pyelftools python3-setuptools qemu-utils rsync scons squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev
+        # 👈 环境提示：pon-omcid 与 openwrt-fttr 需要 Rust aarch64-unknown-linux-musl target
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+        source "$HOME/.cargo/env"
+        rustup target add aarch64-unknown-linux-musl
+        # 👈 方向 A：安装 LLVM 18 官方源，替换 Ubuntu 22.04 自带的 clang-14
+        #    clang-14 对 MIPS-I 代码生成直接报 fatal error，升级到 18 后尝试
+        wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+        sudo add-apt-repository -y "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main"
+        sudo -E apt-get -qq update
+        sudo -E apt-get -qq install clang-18 lld-18 llvm-18
+        # 👈 将 /usr/bin/clang 和 /usr/bin/ld.lld 指向 18 版本
+        sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
+        sudo update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-18 100
+        echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+        sudo -E apt-get -qq autoremove --purge
+        sudo -E apt-get -qq clean
+        sudo timedatectl set-timezone "$TZ"
+        sudo mkdir -p /workdir
+        sudo chown $USER:$GROUPS /workdir
+
+    - name: Clone source code
+      working-directory: /workdir
+      run: |
+        df -hT $PWD
+        git clone $REPO_URL -b $REPO_BRANCH ponwrt
+        ln -sf /workdir/ponwrt $GITHUB_WORKSPACE/ponwrt
+        cd ponwrt && git config --global --add safe.directory /workdir/ponwrt
+
+    - name: Load custom feeds
+      run: |
+        [ -e $FEEDS_CONF ] && mv $FEEDS_CONF ponwrt/feeds.conf.default
+        chmod +x $DIY_P1_SH
+        cd ponwrt
+        $GITHUB_WORKSPACE/$DIY_P1_SH
+
+    - name: Update feeds
+      run: |
+        cd ponwrt
+        ./scripts/feeds clean
+        ./scripts/feeds update -a
+        ./scripts/feeds install -a
+        # 👈 始终执行：LuCI 首页展示 SoC 温度与 TRNG 熵源
+        [ -x ./feeds/rtl9617c/apply-luci-patches.sh ] && ./feeds/rtl9617c/apply-luci-patches.sh
+
+    # 👈 upterm SSH 调试：直接输出 ssh 连接串
+    #    执行时机：feeds 更新之后、diy-part2.sh 之前
+    #    进入后：cd /workdir/ponwrt && make menuconfig && cp .config .config && exit
+    - name: SSH debug (upterm, generate .config via menuconfig)
+      if: env.SSH_DEBUG_ENABLED == 'true'
+      timeout-minutes: 30               # 👈 防止无限等待，30 分钟兜底
+      uses: lhotari/action-upterm@v1
+      with:
+        limit-access-to-actor: true       # 仅触发者可连，用 GitHub 公钥认证
+        limit-access-to-users: doctor0451 # 额外限定用户名（可选，去掉也行）
+      env:
+        UPTERM_HINT: |
+          进入后执行:
+            cd /workdir/ponwrt
+            make menuconfig
+            cp .config /workdir/ponwrt/.config
+            exit
+
+    - name: Load custom configuration
+      run: |
+        [ -e files ] && mv files ponwrt/files
+        # 👈 将根目录的 plugin.txt 移入工作区，供 diy-part2.sh 读取
+        [ -e plugin.txt ] && cp plugin.txt ponwrt/plugin.txt
+        chmod +x $DIY_P2_SH
+        cd ponwrt
+        $GITHUB_WORKSPACE/$DIY_P2_SH
+        # 👈 动态拼接固件前缀，按 Docker 选项区分
+        PREFIX="RTL9617C_ImmortalWrt"
+        if [ "${DOCKER_KERNEL_ENABLED:-false}" = "true" ] && [ "${DOCKER_APPS_ENABLED:-false}" = "true" ]; then
+          PREFIX="${PREFIX}_docker"
+        elif [ "${DOCKER_KERNEL_ENABLED:-false}" = "true" ]; then
+          PREFIX="${PREFIX}_docker_kmod"
+        elif [ "${DOCKER_APPS_ENABLED:-false}" = "true" ]; then
+          PREFIX="${PREFIX}_docker_apps"
+        fi
+        echo "FIRMWARE_PREFIX=${PREFIX}" >> $GITHUB_ENV
+
+    - name: Download package
+      id: package
+      run: |
+        cd ponwrt
+        make defconfig
+        make download -j$(nproc)
+        find dl -size -1024c -exec ls -l {} \;
+        find dl -size -1024c -exec rm -f {} \;
+
+    - name: Compile the firmware
+      id: compile
+      run: |
+        cd ponwrt
+        echo -e "$(nproc) thread compile"
+        make -j$(nproc) || make -j1 || make -j1 V=s
+        echo "status=success" >> $GITHUB_OUTPUT
+        grep '^CONFIG_TARGET.*DEVICE.*=y' .config | sed -r 's/.*DEVICE_(.*)=y/\1/' > DEVICE_NAME
+        [ -s DEVICE_NAME ] && echo "DEVICE_NAME=_$(paste -sd '_' DEVICE_NAME)" >> $GITHUB_ENV
+        echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
+
+    - name: Check space usage
+      if: (!cancelled())
+      run: df -hT
+
+    - name: Organize files
+      id: organize
+      if: env.UPLOAD_FIRMWARE == 'true' && !cancelled()
+      run: |
+        # 使用固定绝对路径作为扁平化目录，避免 cd 导致的相对路径问题
+        RELEASE_DIR="/tmp/firmware-release"
+        mkdir -p "$RELEASE_DIR"
+        # 👈 只收集 *sysupgrade.itb（按需求）
+        find /workdir/ponwrt/bin/targets -type f -name "*sysupgrade.itb" -exec cp {} "$RELEASE_DIR/" \;
+        echo "=== Files collected for release ==="
+        ls -lh "$RELEASE_DIR/"
+        # 没有任何文件被收集到，直接失败，避免带着空路径去上传
+        if [ -z "$(ls -A "$RELEASE_DIR")" ]; then
+          echo "错误：没有收集到 sysupgrade.itb，请检查编译是否成功。"
+          exit 1
+        fi
+        cp /workdir/ponwrt/.config "$RELEASE_DIR/rtl9617c.config" #更新rtl9617c.config
+        echo "FIRMWARE=$RELEASE_DIR" >> $GITHUB_ENV
+        echo "status=success" >> $GITHUB_OUTPUT
+
+    - name: Upload firmware directory
+      uses: actions/upload-artifact@main
+      if: steps.organize.outputs.status == 'success' && !cancelled()
+      with:
+        name: ${{ env.FIRMWARE_PREFIX }}${{ env.FILE_DATE }}
+        path: ${{ env.FIRMWARE }}
+
+    - name: Generate release tag
+      id: tag
+      if: env.UPLOAD_RELEASE == 'true' && !cancelled()
+      run: |
+        echo "release_tag=$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
+        touch release.txt
+        echo "## 编译选项" > release.txt
+        echo "- **Carbon 主题**: $([ "${CARBON_THEME_ENABLED:-true}" = "true" ] && echo "✅ 已勾选" || echo "❌ 未勾选")" >> release.txt
+        echo "- **插件与主题**: $([ "${PLUGINS_ENABLED:-true}" = "true" ] && echo "✅ 已勾选" || echo "❌ 未勾选")" >> release.txt
+        echo "- **Docker 内核支持**: $([ "${DOCKER_KERNEL_ENABLED:-true}" = "true" ] && echo "✅ 已勾选" || echo "❌ 未勾选")" >> release.txt
+        echo "- **Docker 用户态软件**: $([ "${DOCKER_APPS_ENABLED:-false}" = "true" ] && echo "✅ 已勾选" || echo "❌ 未勾选")" >> release.txt
+        echo "status=success" >> $GITHUB_OUTPUT
+
+    - name: Upload firmware to release
+      uses: softprops/action-gh-release@v2
+      if: steps.tag.outputs.status == 'success' && !cancelled()
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: ${{ steps.tag.outputs.release_tag }}
+        body_path: release.txt
+        # 直接用固定路径，避免 env.FIRMWARE 意外为空时把 /* 展开到根目录
+        files: /tmp/firmware-release/*
+
+    # 👈 清理 Actions 运行记录（优先清理 cancelled/failure，再按保留数+天数清理正常运行）
+    - name: Cleanup Workflow Runs
+      if: always()
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        echo "=== 正在清理 Actions 运行记录 ==="
+        echo "--- 优先清理 cancelled/failure 记录 ---"
+        gh api repos/${{ github.repository }}/actions/runs --paginate | jq -r '
+          .workflow_runs
+          | map(select(.conclusion == "cancelled" or .conclusion == "failure"))
+          | sort_by(.created_at) | reverse
+          | .[2:][] | .id
+        ' | while read -r id; do
+          if [ -n "$id" ]; then
+            echo "强制删除已取消/失败记录: $id"
+            gh run delete "$id" || true
+          fi
+        done
+        echo "=== 正在清理正常运行记录 (保留最新 ${{ env.KEEP_WORKFLOW_RUNS }} 个且 ${{ env.KEEP_DAYS }} 天内) ==="
+        CUTOFF_TS=$(date -u -d "${{ env.KEEP_DAYS }} days ago" +%s)
+        gh api repos/${{ github.repository }}/actions/runs --paginate | jq -r --argjson cutoff_ts "$CUTOFF_TS" '
+          .workflow_runs
+          | map(select(.conclusion != "cancelled" and .conclusion != "failure"))
+          | sort_by(.created_at) | reverse
+          | .[ ${{ env.KEEP_WORKFLOW_RUNS }}: ][]
+          | select( ( .created_at | fromdateiso8601 ) < $cutoff_ts )
+          | .id
+        ' | while read -r id; do
+          if [ -n "$id" ]; then
+            echo "强制删除运行记录: $id"
+            gh run delete "$id" || true
+          fi
+        done
+
+    # 👈 清理草稿和旧版本
+    - name: Cleanup old Releases and Drafts
+      if: env.UPLOAD_RELEASE == 'true' && !cancelled()
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        # 1. 彻底清理所有草稿 (Drafts)
+        echo "=== 正在清理所有草稿 ==="
+        gh api repos/${{ github.repository }}/releases --paginate \
+          --jq '.[] | select(.draft == true) | .tag_name' | while read -r tag; do
+          if [ -n "$tag" ]; then
+            echo "删除草稿: $tag"
+            gh release delete "$tag" --yes --cleanup-tag || true
+          fi
+        done
+        # 2. 清理旧版本 (保留最新 N 个且 M 天内)
+        echo "=== 正在清理旧版本 (保留最新 ${{ env.KEEP_RELEASES }} 个且 ${{ env.KEEP_DAYS }} 天内) ==="
+        CUTOFF_TS=$(date -u -d "${{ env.KEEP_DAYS }} days ago" +%s)
+        gh release list --exclude-drafts --limit 100 --json tagName,createdAt --jq "
+          (sort_by(.createdAt) | reverse) as \$sorted |
+          \$sorted[ ${{ env.KEEP_RELEASES }}: ] |
+          map(select( ( .createdAt | fromdateiso8601 ) < $CUTOFF_TS )) |
+          .[].tagName
+        " | while read -r tag; do
+          if [ -n "$tag" ]; then
+            echo "删除旧版本: $tag"
+            gh release delete "$tag" --yes --cleanup-tag || true
+          fi
+        done
