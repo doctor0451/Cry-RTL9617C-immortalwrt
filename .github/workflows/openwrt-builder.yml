@@ -172,10 +172,13 @@ jobs:
       id: package
       run: |
         cd ponwrt
-        # 👈 修改：不再篡改 .config 中的 target 符号，只做 defconfig 与校验
+        # 👈 清理 tmp/ 缓存，避免旧 target 符号被 defconfig 重新展开
+        rm -rf tmp/
         make defconfig
+        # 👈 校验 target 锁定（只检查，不篡改）
         if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
           echo "::error::.config 中 CONFIG_TARGET_mediatek=y，target 选择异常"
+          grep -n 'mediatek' .config || true
           exit 1
         fi
         if ! grep -q '^CONFIG_TARGET_rtl9617c=y' .config; then
