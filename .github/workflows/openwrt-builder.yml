@@ -172,22 +172,20 @@ jobs:
       id: package
       run: |
         cd ponwrt
-        # 👈 防呆：清掉可能残留的非 RTL9617C target，锁定当前机型
-        for sym in \
-          CONFIG_TARGET_mediatek \
-          CONFIG_TARGET_mediatek_filogic \
-          CONFIG_TARGET_x86 \
-          CONFIG_TARGET_rockchip \
-          CONFIG_TARGET_qualcommax \
-          CONFIG_TARGET_armsr \
-        ; do
-          sed -i "/^${sym}=/d; /^# ${sym} is not set/d" .config 2>/dev/null || true
-          echo "# ${sym} is not set" >> .config
-        done
-        grep -q '^CONFIG_TARGET_rtl9617c=y' .config || echo 'CONFIG_TARGET_rtl9617c=y' >> .config
-        grep -q '^CONFIG_TARGET_rtl9617c_generic=y' .config || echo 'CONFIG_TARGET_rtl9617c_generic=y' >> .config
-
+        # 👈 修改：不再篡改 .config 中的 target 符号，只做 defconfig 与校验
         make defconfig
+        if grep -q '^CONFIG_TARGET_mediatek=y' .config; then
+          echo "::error::.config 中 CONFIG_TARGET_mediatek=y，target 选择异常"
+          exit 1
+        fi
+        if ! grep -q '^CONFIG_TARGET_rtl9617c=y' .config; then
+          echo "::error::.config 中缺少 CONFIG_TARGET_rtl9617c=y"
+          exit 1
+        fi
+        if ! grep -q '^CONFIG_TARGET_rtl9617c_generic=y' .config; then
+          echo "::error::.config 中缺少 CONFIG_TARGET_rtl9617c_generic=y"
+          exit 1
+        fi
         make download -j$(nproc)
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
