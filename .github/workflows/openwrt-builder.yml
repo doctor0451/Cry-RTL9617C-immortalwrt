@@ -172,21 +172,16 @@ jobs:
       id: package
       run: |
         cd ponwrt
-        # 👈 在 make defconfig 之前强制重置 target 选择为 RTL9617C：
-        #    1. 删除所有旧 target 选择符号（mediatek / rtl9617c / BOARD / SUBTARGET / PROFILE）
-        #    2. 写入 RTL9617C 的标准 target 段落
-        #    3. 清除 tmp/ 缓存后执行 make defconfig
+        # 👈 在 make defconfig 之前强制重置 target 选择为 RTL9617C
         sed -i '/^CONFIG_TARGET_rtl9617c/d; /^# CONFIG_TARGET_rtl9617c/d' .config
         sed -i '/^CONFIG_TARGET_mediatek/d; /^# CONFIG_TARGET_mediatek/d' .config
         sed -i '/^CONFIG_TARGET_BOARD=/d; /^CONFIG_TARGET_SUBTARGET=/d; /^CONFIG_TARGET_PROFILE=/d' .config
-        cat >> .config <<'EOF'
-CONFIG_TARGET_rtl9617c=y
-CONFIG_TARGET_rtl9617c_generic=y
-CONFIG_TARGET_rtl9617c_generic_DEVICE_tianyi_tyfza1_2p5g=y
-CONFIG_TARGET_BOARD="rtl9617c"
-CONFIG_TARGET_SUBTARGET="generic"
-CONFIG_TARGET_PROFILE="DEVICE_tianyi_tyfza1_2p5g"
-EOF
+        echo 'CONFIG_TARGET_rtl9617c=y' >> .config
+        echo 'CONFIG_TARGET_rtl9617c_generic=y' >> .config
+        echo 'CONFIG_TARGET_rtl9617c_generic_DEVICE_tianyi_tyfza1_2p5g=y' >> .config
+        echo 'CONFIG_TARGET_BOARD="rtl9617c"' >> .config
+        echo 'CONFIG_TARGET_SUBTARGET="generic"' >> .config
+        echo 'CONFIG_TARGET_PROFILE="DEVICE_tianyi_tyfza1_2p5g"' >> .config
         rm -rf tmp/
         make defconfig
         # 👈 校验 target 锁定
